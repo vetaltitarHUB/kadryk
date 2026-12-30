@@ -1,148 +1,160 @@
-// Куда уходит заявка. Пусто = тестовый режим: ничего не отправляется.
 const ENDPOINT = "";
-const calm = matchMedia("(prefers-reduced-motion:reduce)").matches;
-const all = (s, r = document) => [...r.querySelectorAll(s)];
-
-// Ролики играют, только когда они на экране и их раздел открыт
-const clips = all("video[data-src]");
-const films = () => clips.forEach(v => {
-  const s = v.closest(".slide");
-  if (v.near && !calm && (!s || s.dataset.p === "0")) { if (!v.src) v.src = v.dataset.src; v.play().catch(() => {}); } else v.pause();
-});
-const io = new IntersectionObserver(es => { es.forEach(e => { e.target.near = e.isIntersecting; }); films(); }, { rootMargin: "120px" });
-clips.forEach(v => io.observe(v));
-
-// Линии от сносок к точкам (на телефоне вместо линий номера). Считаем по разметке: поворот и сдвиг слайда не мешают
+const calm = matchMedia("(prefers-reduced-motion:reduce)").matches, small = matchMedia("(max-width:1119px)");
+const all = (s, r = document) => [...r.querySelectorAll(s)], wait = t => new Promise(r => setTimeout(r, t));
+const VER = document.currentScript.src.split("?")[1] || "";
+const EXT = document.createElement("video").canPlayType('video/mp4; codecs="av01.0.04M.08"') ? ".av1.mp4" : ".mp4";
+const films = new IntersectionObserver(es => es.forEach(({ target: v, isIntersecting: on }) => {
+  if (on && !calm && !navigator.connection?.saveData) { if (!v.src) v.src = v.dataset.src + EXT; v.play().catch(() => {}); } else v.pause();
+}), { rootMargin: "80px" });
+const pics = new IntersectionObserver(es => es.forEach(({ target: v, isIntersecting: on }) => { if (on) { v.poster = v.dataset.poster; pics.unobserve(v); } }), { rootMargin: "700px" });
+all("video[data-poster]").forEach(v => pics.observe(v));
+const near = new IntersectionObserver(es => es.forEach(e => e.target.classList.toggle("near", e.isIntersecting)), { rootMargin: "120px" }); // вне экрана анимации стоят
+const seen = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { e.target.closest(".slide").classList.add("live"); seen.unobserve(e.target); } }), { threshold: .3 });
 const spot = (e, box) => { let x = 0, y = 0, c = e; while (c && c !== box) { x += c.offsetLeft; y += c.offsetTop; c = c.offsetParent; if (c && c !== box) { x += c.clientLeft; y += c.clientTop; } } return [x, y]; };
 const draw = s => {
   const ol = s.querySelector(".calls"), svg = s.querySelector(".lines");
-  if (!ol || !svg) return;
+  if (!ol || !svg || !s.offsetWidth) return;
   if (getComputedStyle(ol).position !== "absolute") { svg.innerHTML = ""; return; }
-  const w = s.offsetWidth, k = w / 1200;
+  const w = s.offsetWidth, k = w / 1200, rows = ol.classList.contains("rw");
   svg.setAttribute("viewBox", `0 0 ${w} ${s.offsetHeight}`);
   svg.innerHTML = [...ol.children].map(li => {
-    const [x, y] = spot(s.querySelector(`.dot[data-n="${li.dataset.d}"]`), s), t = li.querySelector("b"), [tx, ty] = spot(t, s), right = li.classList.contains("l");
-    const ax = right ? tx + t.offsetWidth + 13 * k : tx - 13 * k, ay = ty + t.offsetHeight / 2;
-    const e = ax + Math.sign(x - ax) * Math.min(24 * k, Math.abs(x - ax) / 2);
+    const [x, y] = spot(s.querySelector(`.dot[data-n="${li.dataset.d}"]`), s), t = rows ? li : li.querySelector("b"), [tx, ty] = spot(t, s), left = li.classList.contains("l"), q = rows ? 0 : 13 * k;
+    const ax = left ? tx + t.offsetWidth + q : tx - q, ay = ty + t.offsetHeight / 2, e = ax + Math.sign(x - ax) * Math.min(24 * k, Math.abs(x - ax) / 2);
     return `<path d="M${ax} ${ay}H${e}L${x} ${y}"/><circle cx="${ax}" cy="${ay}" r="${5 * k}"/>`;
   }).join("");
 };
 const ro = new ResizeObserver(es => es.forEach(e => draw(e.target)));
-all(".stage").forEach(s => ro.observe(s));
 document.fonts?.ready.then(() => all(".stage").forEach(draw));
-
-// ───── Карусель направлений: листать треугольниками, вкладками, пальцем, мышью, стрелками ─────
-const car = document.querySelector(".car"), view = car.querySelector(".view"), S = all(".slide", view), N = S.length;
-const tabs = all(".tabs a", car), tri = all(".tri", car), wed = car.querySelector(".wed"), phone390 = matchMedia("(max-width:1119px)");
-let at = Math.max(0, S.findIndex(s => "#" + s.id === location.hash)), busy = false;
-const mod = k => (k % N + N) % N, rel = (k, d = mod(k - at)) => d > N / 2 ? d - N : d;
-const wait = t => new Promise(r => setTimeout(r, t));
-const fit = () => { // на телефоне высота карусели = высота открытого раздела
-  if (!phone390.matches) return view.style.removeProperty("--h");
-  view.style.setProperty("--h", "0px"); view.style.setProperty("--h", S[at].offsetHeight + "px");
+const turns = [];
+const cycle = st => {
+  const keys = new Map(all("[data-d],[data-n],[data-k]", st).map(e => [e, (e.dataset.d || e.dataset.n || e.dataset.k).split(",").map(Number)])), n = Math.max(0, ...[...keys.values()].flat());
+  if (n < 2) return;
+  let cur = 0, hold = false;
+  const set = k => { cur = k; keys.forEach((v, e) => e.classList.toggle("on", v.includes(k))); all(".lines>*", st).forEach((e, j) => e.classList.toggle("on", j >> 1 === k - 1)); };
+  set(1);
+  st.addEventListener("pointerover", e => { const t = e.pointerType === "mouse" && e.target.closest("[data-d],[data-n],[data-k]"); if (t && !keys.get(t).includes(cur)) { hold = true; set(keys.get(t)[0]); } });
+  st.addEventListener("pointerleave", () => { hold = false; });
+  turns.push(() => { if (!hold && st.offsetWidth && st.closest(".near") && !st.closest(".mv")) set(cur % n + 1); });
 };
-const place = () => {
-  S.forEach((s, k) => {
-    const p = rel(k);
-    s.style.transition = Math.abs(p - (s.dataset.p ?? p)) > 1 ? "none" : ""; // дальний раздел переставляем незаметно
-    s.dataset.p = p; s.style.setProperty("--p", p); s.inert = p !== 0;
+if (!calm) setInterval(() => turns.forEach(f => f()), 2600);
+const month = box => {
+  const now = new Date(), y = now.getFullYear(), m = now.getMonth(), name = new Intl.DateTimeFormat("uk", { month: "long", year: "numeric" }).format(now).replace(/\s*р\.$/, "");
+  let n = 0, html = `<b>${name[0].toUpperCase() + name.slice(1)}</b>` + ["пн", "вт", "ср", "чт", "пт", "сб", "нд"].map(d => `<s>${d}</s>`).join("") + "<u></u>".repeat((new Date(y, m, 1).getDay() + 6) % 7);
+  for (let d = 1; d <= new Date(y, m + 1, 0).getDate(); d++) html += [1, 3, 5].includes(new Date(y, m, d).getDay()) && n < 12 ? `<u class="p ${["", "v", "s"][n++ % 3]}">${d}</u>` : `<u>${d}</u>`;
+  box.innerHTML = html;
+};
+const wake = s => { // оживить сцену: ролики, календарь, ползунок старого фото, линии, подсветку
+  all("video[data-src]", s).forEach(v => films.observe(v));
+  all(".days", s).forEach(month);
+  all("input[type=range]", s).forEach(r => r.addEventListener("input", () => { const b = r.closest(".bx"); b.classList.add("hand"); b.style.setProperty("--x", r.value + "%"); }));
+  all(".stage", s).forEach(st => { cycle(st); ro.observe(st); seen.observe(st); });
+};
+const need = {}, parts = {};
+window.stil = (id, d) => need[id](d); // так отзывается файл s/раздел-номер.js
+const bring = id => parts[id] ||= new Promise((ok, no) => {
+  const s = document.createElement("script");
+  need[id] = ok; s.src = `s/${id}.js?${VER}`;
+  s.onerror = () => { delete parts[id]; s.remove(); no(Error(id)); };
+  document.head.append(s);
+});
+const EASE = "cubic-bezier(.62,0,.16,1)", SOFT = "cubic-bezier(.2,.75,.25,1)";
+const FX = { // длительность и положение стиля, сдвинутого на p экранов (−1…1)
+  strichka: [760, p => `translateX(${p * 100}%)`],
+  kub: [950, (p, w) => `translateZ(${-w / 2}px) rotateY(${p * 90}deg) translateZ(${w / 2}px)`],
+  vitryna: [880, p => `translateX(${p * 82}%) translateZ(${Math.abs(p) * -420}px) rotateY(${p * -42}deg)`],
+  klyn: [880, p => `translateX(${p * 16}%)`]
+};
+const carousel = car => {
+  const view = car.querySelector(".view"), btn = all(".tabs button", car), tri = all(".tri", car), wed = car.querySelector(".wed"), S = [car.querySelector(".slide")], N = btn.length, fx = car.dataset.fx, [LONG, pos] = FX[fx];
+  let at = 0, busy = false;
+  const mod = k => (k + N) % N, F = p => ({ transform: pos(p, view.clientWidth) });
+  const mark = () => {
+    btn.forEach((b, k) => b.setAttribute("aria-pressed", k === at));
+    tri.forEach((t, k) => { const n = btn[mod(at + (k ? 1 : -1))].textContent; t.lastElementChild.textContent = n; t.setAttribute("aria-label", (k ? "Наступний стиль: " : "Попередній стиль: ") + n); });
+  };
+  const load = async k => {
+    const d = await bring(btn[k].dataset.s), st = document.createElement("style"), box = document.createElement("div"), s = document.createElement("article");
+    st.textContent = d.css; document.head.append(st);
+    box.innerHTML = `<svg>${d.sym}</svg>`; all("symbol", box).forEach(e => document.getElementById(e.id) || document.querySelector(".sprite").append(e));
+    s.className = `slide pre mv ${d.c}`; s.innerHTML = d.html; view.append(s);
+    await Promise.race([Promise.all(all("img", s).map(e => { e.loading = "eager"; return e.decode().catch(() => {}); })), wait(1500)]);
+    s.classList.remove("pre", "mv"); wake(s);
+    return S[k] = s;
+  };
+  const P = [Promise.resolve(S[0])], get = k => P[k] ||= load(k).catch(e => { P[k] = null; throw e; }); // стиль со страницы или из сети, один раз
+  const wedge = (a, b, d, h, o) => { // «клин»: новый стиль раскрывается узким треугольником
+    const w = view.clientWidth, c = Math.min(Math.max(innerHeight / 2 + 35 - view.getBoundingClientRect().top, 0), h), x = d > 0 ? w : 0, cut = (tip, half) => ({ clipPath: `polygon(${x}px ${c - half}px,${x}px ${c + half}px,${tip}px ${c}px)` });
+    const K = [cut(d > 0 ? w - 40 : 40, innerHeight * .3), cut(d > 0 ? -1.2 * w : 2.2 * w, 2.1 * Math.max(c, h - c))];
+    wed.classList.add("go");
+    return [wed.animate(K, { ...o, duration: o.duration * .9 }), b.animate(K, { ...o, delay: Math.min(40, o.duration) })];
+  };
+  const flip = async (k, d, dx = 0) => {
+    busy = true; car.classList.remove("bad");
+    const t = setTimeout(() => car.classList.add("wait"), 120); let b;
+    try { b = await get(k); } catch { car.classList.add("bad"); }
+    clearTimeout(t); car.classList.remove("wait");
+    if (!b) { await back(dx); busy = false; return; }
+    const a = S[at], w = view.clientWidth, h0 = a.offsetHeight, o = { duration: calm ? 1 : LONG, easing: dx ? SOFT : EASE, fill: "both" };
+    [a, b].forEach(s => s.classList.add("mv")); b.classList.add("in");
+    const h1 = b.offsetHeight, r = view.getBoundingClientRect(), run = [view.animate([{ height: h0 + "px" }, { height: h1 + "px" }], o), a.animate([F(dx / w), F(fx === "klyn" ? 0 : -d)], o)];
+    if (fx === "klyn") run.push(...wedge(a, b, d, Math.max(h0, h1), o));
+    else { view.style.perspectiveOrigin = `50% ${innerHeight / 2 + 35 - r.top}px`; run.push(b.animate([F(d + dx / w), F(0)], o)); }
+    if (!calm) for (const [s, u] of [[a, -.5 * d], [b, d]]) all(".px", s).forEach(e => { // слои сцены догоняют с разной скоростью
+      const v = { transform: `translateX(${e.style.getPropertyValue("--k") * u * (small.matches ? .4 : 1)}px)` }, z = { transform: "none" };
+      e.animate(s === b ? [v, z] : [z, v], { duration: 1050, easing: "cubic-bezier(.16,.8,.24,1)" });
+    });
+    at = k; mark();
+    if (small.matches && r.top < -60) car.scrollIntoView({ behavior: calm ? "auto" : "smooth" });
+    await Promise.all(run.map(e => e.finished));
+    a.classList.remove("mv", "on"); b.classList.remove("mv", "in"); b.classList.add("on"); wed.classList.remove("go");
+    [a, b, view].forEach(e => { e.style.transform = e.style.height = ""; }); run.forEach(e => e.cancel()); all(".stage", b).forEach(draw);
+    busy = false;
+  };
+  const step = d => busy ? null : flip(mod(at + d), d), go = k => busy || k === at ? null : flip(k, k > at ? 1 : -1);
+  let g = null;
+  const side = () => S[mod(at + (g.dx < 0 ? 1 : -1))];
+  const back = async dx => { // не дотянули: вернуть на место
+    const a = S[at], L = [a, ...S.filter(s => s && s !== a && s.classList.contains("mv"))], w = view.clientWidth, d = dx < 0 ? 1 : -1;
+    if (dx) await Promise.all(L.map(s => s.animate([F((s === a ? 0 : d) + dx / w), F(s === a ? 0 : d)], { duration: calm ? 1 : 260, easing: SOFT }).finished));
+    L.forEach(s => { s.classList.remove("mv", "in"); s.style.transform = ""; }); view.style.height = "";
+  };
+  view.addEventListener("dragstart", e => e.preventDefault());
+  view.addEventListener("pointerdown", e => { if (!busy && !e.button && !e.target.closest("input,a,button")) g = { x: e.clientX, y: e.clientY, id: e.pointerId, dx: 0 }; });
+  addEventListener("pointermove", e => {
+    if (!g || e.pointerId !== g.id) return;
+    const dx = e.clientX - g.x, a = S[at], w = view.clientWidth;
+    if (!g.on) {
+      if (Math.abs(dx) < 10 || Math.abs(dx) < Math.abs(e.clientY - g.y)) return;
+      g.on = true; view.style.height = a.offsetHeight + "px"; a.classList.add("mv");
+    }
+    if (!g.dx || Math.sign(dx) !== Math.sign(g.dx)) { S.forEach(s => { if (s && s !== a && s.classList.contains("mv")) { s.classList.remove("mv", "in"); s.style.transform = ""; } }); get(mod(at + (dx < 0 ? 1 : -1))).catch(() => {}); }
+    g.dx = dx || 1; Object.assign(a.style, F(dx / w));
+    const b = side();
+    if (fx !== "klyn" && b) { b.classList.add("mv", "in"); Object.assign(b.style, F((dx < 0 ? 1 : -1) + dx / w)); }
   });
-  tabs.forEach((a, k) => k === at ? a.setAttribute("aria-current", "true") : a.removeAttribute("aria-current"));
-  tri.forEach((b, k) => { const n = S[mod(at + (k ? 1 : -1))]; b.lastElementChild.textContent = n.dataset.name; b.style.setProperty("--c", n.dataset.glow); });
-  fit(); films();
+  const drop = async e => {
+    if (!g || e.pointerId !== g.id) return;
+    const { on, dx } = g; g = null;
+    if (!on) return;
+    if (e.type === "pointerup" && Math.abs(dx) > 55) return flip(mod(at + (dx < 0 ? 1 : -1)), dx < 0 ? 1 : -1, dx);
+    busy = true; await back(dx); busy = false;
+  };
+  addEventListener("pointerup", drop); addEventListener("pointercancel", drop);
+  let idle = 0; // тачпад: один жест = один стиль
+  view.addEventListener("wheel", e => {
+    if (Math.abs(e.deltaX) < 8 || Math.abs(e.deltaX) < 1.5 * Math.abs(e.deltaY)) return;
+    e.preventDefault(); if (!idle) step(Math.sign(e.deltaX));
+    clearTimeout(idle); idle = setTimeout(() => { idle = 0; }, 180);
+  }, { passive: false });
+  tri.forEach((t, k) => { const d = k ? 1 : -1; t.addEventListener("click", () => step(d)); t.addEventListener("pointerenter", () => get(mod(at + d)).catch(() => {})); });
+  btn.forEach((b, k) => { b.addEventListener("click", () => go(k)); b.addEventListener("pointerenter", () => get(k).catch(() => {})); });
+  car.addEventListener("keydown", e => { const d = { ArrowLeft: -1, ArrowRight: 1 }[e.key]; if (d && !e.target.matches("input")) { e.preventDefault(); step(d); } });
+  mark(); wake(S[0]); near.observe(car);
+  return car.box = { step, go, S, get at() { return at; }, get busy() { return busy; } };
 };
-const shift = dx => S.forEach(s => { s.style.setProperty("--dx", dx + "px"); s.style.setProperty("--dr", dx / view.clientWidth * 90 + "deg"); });
-const wedge = (from, to, d) => { // вариант 4: новый раздел раскрывается узким треугольником
-  const w = view.clientWidth, h = Math.max(from.offsetHeight, to.offsetHeight), c = Math.min(Math.max(innerHeight / 2 + 35 - view.getBoundingClientRect().top, 0), h);
-  const x = d > 0 ? w : 0, cut = (tip, half) => ({ clipPath: `polygon(${x}px ${c - half}px,${x}px ${c + half}px,${tip}px ${c}px)` });
-  const K = [cut(d > 0 ? w - 40 : 40, innerHeight * .3), cut(d > 0 ? -1.2 * w : 2.2 * w, 2.1 * Math.max(c, h - c))], ease = "cubic-bezier(.55,0,.25,1)";
-  from.classList.add("out"); wed.classList.add("go");
-  wed.animate(K, { duration: 800, easing: ease, fill: "forwards" });
-  to.animate(K, { duration: 900, delay: 40, easing: ease, fill: "backwards" }).onfinish = () => { from.classList.remove("out"); wed.classList.remove("go"); wed.getAnimations().forEach(a => a.cancel()); };
-};
-const step = async d => {
-  if (busy) return;
-  busy = true;
-  const from = S[at], v = car.dataset.v; at = mod(at + d);
-  if (v === "2") view.style.perspectiveOrigin = `50% ${innerHeight / 2 + 35 - view.getBoundingClientRect().top}px`;
-  if (v === "4" && !calm) wedge(from, S[at], d);
-  shift(0); place();
-  if (phone390.matches && car.getBoundingClientRect().top < -60) car.scrollIntoView({ behavior: calm ? "auto" : "smooth" });
-  await wait(calm ? 0 : { 1: 760, 2: 960, 3: 860, 4: 980 }[v]);
-  busy = false;
-};
-const go = async k => { while (busy) await wait(60); while (k !== at) await step(Math.sign(rel(k))); };
-car.classList.add("js"); place();
-document.fonts?.ready.then(fit); addEventListener("load", fit);
-let wide = innerWidth; addEventListener("resize", () => { if (wide !== innerWidth) { wide = innerWidth; fit(); } });
-tri.forEach((b, k) => b.addEventListener("click", () => step(k ? 1 : -1)));
-car.addEventListener("keydown", e => { const d = { ArrowLeft: -1, ArrowRight: 1 }[e.key]; if (d && !e.target.matches("input")) { e.preventDefault(); step(d); } });
-document.addEventListener("click", e => { // ссылки меню и плашек открывают нужный раздел карусели
-  const a = e.target.closest('a[href^="#"]'), k = a ? S.findIndex(s => "#" + s.id === a.hash) : -1;
-  if (k < 0) return;
-  e.preventDefault(); history.replaceState(null, "", a.hash);
-  if (!car.contains(a)) car.scrollIntoView();
-  go(k);
-});
-if (S.some(s => "#" + s.id === location.hash)) requestAnimationFrame(() => car.scrollIntoView({ behavior: "instant" }));
-// пальцем или мышью
-let g = null, dragged = false;
-view.addEventListener("dragstart", e => e.preventDefault());
-view.addEventListener("pointerdown", e => { dragged = false; if (!e.button && !busy && !e.target.closest("input,a,button")) g = { x: e.clientX, y: e.clientY, id: e.pointerId, dx: 0 }; });
-addEventListener("pointermove", e => {
-  if (!g || e.pointerId !== g.id) return;
-  const dx = e.clientX - g.x;
-  if (!dragged) { if (Math.abs(dx) < 10 || Math.abs(dx) < Math.abs(e.clientY - g.y)) return; dragged = true; car.classList.add("drag"); }
-  g.dx = dx; shift(dx);
-});
-const drop = e => {
-  if (!g || e.pointerId !== g.id) return;
-  const dx = e.type === "pointercancel" ? 0 : g.dx; g = null;
-  if (!dragged) return;
-  car.classList.remove("drag");
-  if (Math.abs(dx) > 55) step(dx < 0 ? 1 : -1); else shift(0);
-};
-addEventListener("pointerup", drop); addEventListener("pointercancel", drop);
-view.addEventListener("click", e => { if (e.target === view && !dragged) step(e.clientX < innerWidth / 2 ? -1 : 1); }); // нажали на край соседнего раздела
-let idle = 0; // тачпад: один жест = один раздел
-view.addEventListener("wheel", e => {
-  if (Math.abs(e.deltaX) < 8 || Math.abs(e.deltaX) < 1.5 * Math.abs(e.deltaY)) return;
-  e.preventDefault(); if (!idle) step(Math.sign(e.deltaX));
-  clearTimeout(idle); idle = setTimeout(() => { idle = 0; }, 180);
-}, { passive: false });
-// панель «Варіант 1–4»: только для выбора, в готовом сайте её нет
-const pick = document.querySelector(".pick");
-if (pick) {
-  const set = n => { car.classList.add("drag"); car.dataset.v = n; all("button", pick).forEach(b => { b.setAttribute("aria-pressed", b.dataset.v === n); if (b.dataset.v === n) pick.querySelector("small").textContent = b.dataset.t; }); place(); view.offsetWidth; car.classList.remove("drag"); all(".stage").forEach(draw); };
-  set(new URLSearchParams(location.search).get("v") || car.dataset.v);
-  pick.addEventListener("click", async e => { const b = e.target.closest("button"); if (!b || busy) return; set(b.dataset.v); car.scrollIntoView({ behavior: "instant" }); await wait(450); step(1); });
-}
-
-// Слои: строка панели и предмет на столе подсвечиваются вместе
-const ps = document.querySelector(".ps"), parts = all("[data-k]", ps);
-let cur = 1, hold = false, seen = false;
-const light = k => { cur = k; parts.forEach(e => e.classList.toggle("on", +e.dataset.k === k)); };
-light(1);
-new IntersectionObserver(e => { seen = e[0].isIntersecting; }).observe(ps);
-if (!calm) setInterval(() => { if (seen && !hold && !ps.closest("[inert]")) light(cur % 7 + 1); }, 2600);
-ps.addEventListener("pointerover", e => { const t = e.target.closest("[data-k]"); if (t) { hold = true; light(+t.dataset.k); } });
-ps.addEventListener("pointerleave", () => { hold = false; });
-
-// Старое фото: потянуть линию
-const old = document.querySelector(".o1 .bx");
-old.querySelector("input").addEventListener("input", e => { old.classList.add("hand"); old.style.setProperty("--x", e.target.value + "%"); });
-
-// Календарь публикаций: текущий месяц, 12 постов (пн, ср, пт)
-const now = new Date(), y = now.getFullYear(), m = now.getMonth(), box = document.querySelector(".days");
-const name = new Intl.DateTimeFormat("uk", { month: "long", year: "numeric" }).format(now).replace(/\s*р\.$/, "");
-let html = `<b>${name[0].toUpperCase() + name.slice(1)}</b>` + ["пн", "вт", "ср", "чт", "пт", "сб", "нд"].map(d => `<s>${d}</s>`).join(""), n = 0;
-html += "<u></u>".repeat((new Date(y, m, 1).getDay() + 6) % 7);
-for (let d = 1; d <= new Date(y, m + 1, 0).getDate(); d++) {
-  const w = new Date(y, m, d).getDay(), post = [1, 3, 5].includes(w) && n < 12;
-  html += post ? `<u class="p ${["", "v", "s"][n++ % 3]}">${d}</u>` : `<u>${d}</u>`;
-}
-box.innerHTML = html;
-
+const cars = all(".car").map(carousel);
+all(".hero").forEach(e => near.observe(e));
+addEventListener("load", () => all("video[data-src]").forEach(v => v.closest(".slide") || films.observe(v))); // ролики первого экрана ждут, пока загрузится сама страница
 const f = document.querySelector("form"), test = f.querySelector(".test");
 test.hidden = !!ENDPOINT;
 const phone = s => {
