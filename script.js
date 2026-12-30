@@ -3,9 +3,12 @@ const calm = matchMedia("(prefers-reduced-motion:reduce)").matches, small = matc
 const all = (s, r = document) => [...r.querySelectorAll(s)], wait = t => new Promise(r => setTimeout(r, t));
 const VER = document.currentScript.src.split("?")[1] || "";
 const EXT = document.createElement("video").canPlayType('video/mp4; codecs="av01.0.04M.08"') ? ".av1.mp4" : ".mp4";
-const films = new IntersectionObserver(es => es.forEach(({ target: t, isIntersecting: on }) => (t.matches("video") ? [t] : all("video", t)).forEach(v => {
-  if (on && !calm && !navigator.connection?.saveData) { if (!v.src) v.src = v.dataset.src + EXT; v.play().catch(() => {}); } else v.pause();
-})), { rootMargin: "80px" });
+const film = (v, on) => { if (on && !calm && !navigator.connection?.saveData) { if (!v.src) v.src = v.dataset.src + EXT; if (v.paused) v.play().catch(() => {}); } else if (!v.paused) v.pause(); };
+const films = new IntersectionObserver(es => es.forEach(e => film(e.target, e.isIntersecting)), { rootMargin: "80px" });
+const walls = new IntersectionObserver(es => es.forEach(({ target: w, isIntersecting: on }) => {
+  const look = () => { const b = w.getBoundingClientRect(); all("video", w).forEach(v => { const r = v.getBoundingClientRect(); film(v, on && r.height > 0 && r.bottom > b.top - 60 && r.top < b.bottom + 60); }); };
+  clearInterval(w.tick); look(); if (on && !calm) w.tick = setInterval(look, 500);
+}), { rootMargin: "80px" });
 const pics = new IntersectionObserver(es => es.forEach(({ target: v, isIntersecting: on }) => { if (on) { v.poster = v.dataset.poster; pics.unobserve(v); } }), { rootMargin: "700px" });
 all("video[data-poster]").forEach(v => pics.observe(v));
 const near = new IntersectionObserver(es => es.forEach(e => e.target.classList.toggle("near", e.isIntersecting)), { rootMargin: "120px" }); // вне экрана анимации стоят
@@ -43,11 +46,58 @@ const month = box => {
   for (let d = 1; d <= new Date(y, m + 1, 0).getDate(); d++) html += [1, 3, 5].includes(new Date(y, m, d).getDay()) && n < 12 ? `<u class="p ${["", "v", "s"][n++ % 3]}">${d}</u>` : `<u>${d}</u>`;
   box.innerHTML = html;
 };
+const lead = { name: "", phone: "", sent: false };
+const thanks = f => { f.innerHTML = '<p class="ok" role="status" tabindex="-1">Дякуємо! Скоро зателефонуємо.</p>'; f.closest(".scene").classList.add("clap"); };
+const phone = s => {
+  const d = s.replace(/\D/g, "");
+  if (/[^\d\s()+\-.]/.test(s)) return null;
+  if (/^0\d{9}$/.test(d)) return "+38" + d;
+  if (/^380\d{9}$/.test(d)) return "+" + d;
+  return s.trim().startsWith("+") && !d.startsWith("380") && d.length >= 10 && d.length <= 15 ? "+" + d : null;
+};
+const err = (i, t) => { i.setAttribute("aria-invalid", t ? "true" : "false"); document.getElementById(i.id + "-e").textContent = t; };
+const zayavka = f => {
+ if (lead.sent) return thanks(f);
+ const keys = ["name", "phone"];
+ keys.forEach(k => { f.elements[k].value = lead[k]; f.elements[k].addEventListener("input", e => { lead[k] = e.target.value; all("form").forEach(o => { const x = o.elements[k]; if (x && x !== e.target) x.value = lead[k]; }); }); });
+ f.addEventListener("submit", async ev => {
+  ev.preventDefault();
+  const n = f.elements.name, p = f.elements.phone, num = phone(p.value);
+  err(n, n.value.trim().length < 2 ? "Напишіть, як до вас звертатися" : "");
+  err(p, num ? "" : "Перевірте номер, наприклад 067 000 00 00");
+  const bad = f.querySelector("[aria-invalid=true]");
+  if (bad) return bad.focus();
+  if (f.elements.site.value) return; // ловушка для ботов
+  const b = f.querySelector("button"), fail = f.querySelector(".fail"), was = b.textContent;
+  b.disabled = true; b.textContent = "Надсилаємо…"; fail.textContent = "";
+  try {
+    const r = await fetch(ENDPOINT, { method: "POST", body: JSON.stringify({ name: n.value.trim(), phone: num }), signal: AbortSignal.timeout?.(30000) });
+    if (!(await r.json()).ok) throw 0;
+    lead.sent = true; all("form").forEach(thanks);
+    f.firstChild.focus();
+  } catch (e) { b.disabled = false; b.textContent = was; fail.textContent = "Не вдалося надіслати. Перевірте інтернет і спробуйте ще раз."; }
+});
+};
 const ready = new Promise(r => document.readyState === "complete" ? r() : addEventListener("load", r)); // ролики ждут, пока загрузится сама страница
 const wake = s => { // оживить сцену: ролики, календарь, ползунок старого фото, линии, подсветку
-  ready.then(() => all("video[data-src]", s).forEach(v => films.observe(v.closest(".wall") || v))); // ролики стіни їздять разом зі стрічкою: стежимо за всією стіною, інакше вони оживають із запізненням
+  ready.then(() => all("video[data-src]", s).forEach(v => { const w = v.closest(".wall"); w ? walls.observe(w) : films.observe(v); }));
+  all(".wall", s).forEach(w => { // під мишкою стрічки сповільнюються, щоб можна було прочитати допис
+    const rate = r => all(".col", w).forEach(c => c.getAnimations().forEach(a => a.updatePlaybackRate(r)));
+    w.addEventListener("pointerenter", e => e.pointerType === "mouse" && rate(.3)); w.addEventListener("pointerleave", () => rate(1));
+  });
   all(".days", s).forEach(month);
   all("input[type=range]", s).forEach(r => r.addEventListener("input", () => { const b = r.closest(".bx"); b.classList.add("hand"); b.style.setProperty("--x", r.value + "%"); }));
+  all("[data-pic]", s).forEach(b => { // розділ «Роботи»: те саме, інше оформлення. Картинки беремо за натисканням
+    const get = () => ["", "_t"].map(t => { const i = new Image(); i.src = `img/${b.dataset.pic}${t}.webp`; return i; });
+    b.addEventListener("pointerenter", get);
+    b.addEventListener("click", async () => {
+      all("[data-pic]", s).forEach(e => e.setAttribute("aria-pressed", e === b));
+      const p = get(); await Promise.all(p.map(i => i.decode().catch(() => {})));
+      if (b.getAttribute("aria-pressed") !== "true") return; // уже натиснули інше
+      s.querySelector(".rbp img").src = p[0].src; s.querySelector(".rbt img").src = p[1].src; s.style.setProperty("--skin", b.dataset.bg);
+    });
+  });
+  all("form", s).forEach(zayavka);
   all(".stage", s).forEach(st => { cycle(st); ro.observe(st); seen.observe(st); });
 };
 const need = {}, parts = {};
@@ -202,29 +252,3 @@ const carousel = car => {
 const ahead = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { e.target.box.shots(); ahead.unobserve(e.target); } }), { rootMargin: "200px" }); // картинки соседей: когда раздел близко
 const cars = all(".car").map(carousel);
 ready.then(() => all("video[data-src]").forEach(v => v.closest(".slide") || films.observe(v)));
-const f = document.querySelector("form");
-const phone = s => {
-  const d = s.replace(/\D/g, "");
-  if (/[^\d\s()+\-.]/.test(s)) return null;
-  if (/^0\d{9}$/.test(d)) return "+38" + d;
-  if (/^380\d{9}$/.test(d)) return "+" + d;
-  return s.trim().startsWith("+") && !d.startsWith("380") && d.length >= 10 && d.length <= 15 ? "+" + d : null;
-};
-const err = (i, t) => { i.setAttribute("aria-invalid", t ? "true" : "false"); document.getElementById(i.id + "-e").textContent = t; };
-f.addEventListener("submit", async ev => {
-  ev.preventDefault();
-  const n = f.elements.name, p = f.elements.phone, num = phone(p.value);
-  err(n, n.value.trim().length < 2 ? "Напишіть, як до вас звертатися" : "");
-  err(p, num ? "" : "Перевірте номер, наприклад 067 000 00 00");
-  const bad = f.querySelector("[aria-invalid=true]");
-  if (bad) return bad.focus();
-  if (f.elements.site.value) return; // ловушка для ботов
-  const b = f.querySelector("button"), fail = f.querySelector(".fail"), was = b.textContent;
-  b.disabled = true; b.textContent = "Надсилаємо…"; fail.textContent = "";
-  try {
-    const r = await fetch(ENDPOINT, { method: "POST", body: JSON.stringify({ name: n.value.trim(), phone: num }), signal: AbortSignal.timeout?.(30000) });
-    if (!(await r.json()).ok) throw 0;
-    f.innerHTML = '<p class="ok" role="status" tabindex="-1">Дякуємо! Скоро зателефонуємо.</p>';
-    f.firstChild.focus();
-  } catch (e) { b.disabled = false; b.textContent = was; fail.textContent = "Не вдалося надіслати. Перевірте інтернет і спробуйте ще раз."; }
-});
