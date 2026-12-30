@@ -1,4 +1,4 @@
-const ENDPOINT = "";
+const ENDPOINT = "https://script.google.com/macros/s/AKfycbyahLZJlQruv5EC_L5z55tpya9gItT9su6pVruPNEjgAxk6JDz_uPaXXknKPcZ7zqZr/exec";
 const calm = matchMedia("(prefers-reduced-motion:reduce)").matches, small = matchMedia("(max-width:1119px)");
 const all = (s, r = document) => [...r.querySelectorAll(s)], wait = t => new Promise(r => setTimeout(r, t));
 const VER = document.currentScript.src.split("?")[1] || "";
@@ -202,8 +202,7 @@ const carousel = car => {
 const ahead = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { e.target.box.shots(); ahead.unobserve(e.target); } }), { rootMargin: "200px" }); // картинки соседей: когда раздел близко
 const cars = all(".car").map(carousel);
 ready.then(() => all("video[data-src]").forEach(v => v.closest(".slide") || films.observe(v)));
-const f = document.querySelector("form"), test = f.querySelector(".test");
-test.hidden = !!ENDPOINT;
+const f = document.querySelector("form");
 const phone = s => {
   const d = s.replace(/\D/g, "");
   if (/[^\d\s()+\-.]/.test(s)) return null;
@@ -220,16 +219,12 @@ f.addEventListener("submit", async ev => {
   const bad = f.querySelector("[aria-invalid=true]");
   if (bad) return bad.focus();
   if (f.elements.site.value) return; // ловушка для ботов
-  const b = f.querySelector("button"), fail = f.querySelector(".fail");
-  b.disabled = true; fail.textContent = "";
+  const b = f.querySelector("button"), fail = f.querySelector(".fail"), was = b.textContent;
+  b.disabled = true; b.textContent = "Надсилаємо…"; fail.textContent = "";
   try {
-    if (ENDPOINT) {
-      const r = await fetch(ENDPOINT, { method: "POST", body: JSON.stringify({ name: n.value.trim(), phone: num }) });
-      if (!r.ok) throw 0;
-    }
-    f.innerHTML = '<p class="ok" role="status" tabindex="-1"></p>';
-    const o = f.firstChild;
-    o.textContent = ENDPOINT ? "Дякуємо! Скоро зателефонуємо." : "Дякуємо! Скоро зателефонуємо. (Тестовий режим: заявку не надіслано)";
-    o.focus();
-  } catch (e) { b.disabled = false; fail.textContent = "Не вдалося надіслати. Спробуйте ще раз."; }
+    const r = await fetch(ENDPOINT, { method: "POST", body: JSON.stringify({ name: n.value.trim(), phone: num }), signal: AbortSignal.timeout?.(30000) });
+    if (!(await r.json()).ok) throw 0;
+    f.innerHTML = '<p class="ok" role="status" tabindex="-1">Дякуємо! Скоро зателефонуємо.</p>';
+    f.firstChild.focus();
+  } catch (e) { b.disabled = false; b.textContent = was; fail.textContent = "Не вдалося надіслати. Перевірте інтернет і спробуйте ще раз."; }
 });
