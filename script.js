@@ -3,9 +3,9 @@ const calm = matchMedia("(prefers-reduced-motion:reduce)").matches, small = matc
 const all = (s, r = document) => [...r.querySelectorAll(s)], wait = t => new Promise(r => setTimeout(r, t));
 const VER = document.currentScript.src.split("?")[1] || "";
 const EXT = document.createElement("video").canPlayType('video/mp4; codecs="av01.0.04M.08"') ? ".av1.mp4" : ".mp4";
-const films = new IntersectionObserver(es => es.forEach(({ target: v, isIntersecting: on }) => {
+const films = new IntersectionObserver(es => es.forEach(({ target: t, isIntersecting: on }) => (t.matches("video") ? [t] : all("video", t)).forEach(v => {
   if (on && !calm && !navigator.connection?.saveData) { if (!v.src) v.src = v.dataset.src + EXT; v.play().catch(() => {}); } else v.pause();
-}), { rootMargin: "80px" });
+})), { rootMargin: "80px" });
 const pics = new IntersectionObserver(es => es.forEach(({ target: v, isIntersecting: on }) => { if (on) { v.poster = v.dataset.poster; pics.unobserve(v); } }), { rootMargin: "700px" });
 all("video[data-poster]").forEach(v => pics.observe(v));
 const near = new IntersectionObserver(es => es.forEach(e => e.target.classList.toggle("near", e.isIntersecting)), { rootMargin: "120px" }); // вне экрана анимации стоят
@@ -45,7 +45,7 @@ const month = box => {
 };
 const ready = new Promise(r => document.readyState === "complete" ? r() : addEventListener("load", r)); // ролики ждут, пока загрузится сама страница
 const wake = s => { // оживить сцену: ролики, календарь, ползунок старого фото, линии, подсветку
-  ready.then(() => all("video[data-src]", s).forEach(v => films.observe(v)));
+  ready.then(() => all("video[data-src]", s).forEach(v => films.observe(v.closest(".wall") || v))); // ролики стіни їздять разом зі стрічкою: стежимо за всією стіною, інакше вони оживають із запізненням
   all(".days", s).forEach(month);
   all("input[type=range]", s).forEach(r => r.addEventListener("input", () => { const b = r.closest(".bx"); b.classList.add("hand"); b.style.setProperty("--x", r.value + "%"); }));
   all(".stage", s).forEach(st => { cycle(st); ro.observe(st); seen.observe(st); });
