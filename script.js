@@ -43,8 +43,9 @@ const month = box => {
   for (let d = 1; d <= new Date(y, m + 1, 0).getDate(); d++) html += [1, 3, 5].includes(new Date(y, m, d).getDay()) && n < 12 ? `<u class="p ${["", "v", "s"][n++ % 3]}">${d}</u>` : `<u>${d}</u>`;
   box.innerHTML = html;
 };
+const ready = new Promise(r => document.readyState === "complete" ? r() : addEventListener("load", r)); // ролики ждут, пока загрузится сама страница
 const wake = s => { // оживить сцену: ролики, календарь, ползунок старого фото, линии, подсветку
-  all("video[data-src]", s).forEach(v => films.observe(v));
+  ready.then(() => all("video[data-src]", s).forEach(v => films.observe(v)));
   all(".days", s).forEach(month);
   all("input[type=range]", s).forEach(r => r.addEventListener("input", () => { const b = r.closest(".bx"); b.classList.add("hand"); b.style.setProperty("--x", r.value + "%"); }));
   all(".stage", s).forEach(st => { cycle(st); ro.observe(st); seen.observe(st); });
@@ -57,104 +58,150 @@ const bring = id => parts[id] ||= new Promise((ok, no) => {
   s.onerror = () => { delete parts[id]; s.remove(); no(Error(id)); };
   document.head.append(s);
 });
-const EASE = "cubic-bezier(.62,0,.16,1)", SOFT = "cubic-bezier(.2,.75,.25,1)";
-const FX = { // длительность и положение стиля, сдвинутого на p экранов (−1…1)
-  strichka: [760, p => `translateX(${p * 100}%)`],
-  kub: [950, (p, w) => `translateZ(${-w / 2}px) rotateY(${p * 90}deg) translateZ(${w / 2}px)`],
-  vitryna: [880, p => `translateX(${p * 82}%) translateZ(${Math.abs(p) * -420}px) rotateY(${p * -42}deg)`],
-  klyn: [880, p => `translateX(${p * 16}%)`]
-};
+const EASE = "cubic-bezier(.5,.05,.15,1)", SOFT = "cubic-bezier(.2,.75,.25,1)";
 const carousel = car => {
-  const view = car.querySelector(".view"), btn = all(".tabs button", car), tri = all(".tri", car), wed = car.querySelector(".wed"), S = [car.querySelector(".slide")], N = btn.length, fx = car.dataset.fx, [LONG, pos] = FX[fx];
-  let at = 0, busy = false;
-  const mod = k => (k + N) % N, F = p => ({ transform: pos(p, view.clientWidth) });
+  const view = car.querySelector(".view"), btn = all(".tabs button", car), tri = all(".tri", car), N = btn.length, S = [car.querySelector(".slide")];
+  let at = 0, busy = false, sink = null, moved = false, hov = 0, C = 0, E = 0, G = 0, ANG = 0, kind = "", close = false; // kind: какие картинки брать (компьютер, -t планшет, -m телефон), close: раздел уже близко
+  const mod = k => (k + N) % N, rel = k => { const r = mod(k - at); return r > N / 2 ? r - N : r; }, half = q => q * 2 === N; // half: страница напротив, может войти с любой стороны
+  const P = btn.map((b, k) => { // страница раздела: внутри картинка для вида сбоку и, если открывали, сам стиль
+    const g = k ? document.createElement("div") : view.firstElementChild;
+    if (k) { g.className = "pg"; view.append(g); }
+    g.style.backgroundColor = b.dataset.c;
+    return g;
+  });
+  const pose = (q, s = q < 0 ? -1 : 1) => {
+    const m = Math.min(Math.abs(q), 1), far = Math.max(Math.abs(q) - 1, 0), h = s * C / 2;
+    return `translateX(${(s * (m * (C + G) + far * (E + 60)) - h).toFixed(1)}px) rotateY(${(s * m * ANG).toFixed(2)}deg) translateX(${h.toFixed(1)}px)`;
+  };
+  const size = () => { // наклон такой, чтобы соседняя страница целиком умещалась в боковой зоне
+    const p = small.matches ? 900 : 1500, edge = t => (C / 2 + G + C * Math.cos(t)) * p / (p + C * Math.sin(t));
+    C = view.clientWidth; E = (car.clientWidth - C) / 2; G = small.matches ? 5 : 12;
+    let a = .35, b = 1.25;
+    for (let k = 0; k < 20; k++) { const t = (a + b) / 2; if (edge(t) > car.clientWidth / 2 + 6) a = t; else b = t; }
+    ANG = b * 180 / Math.PI; view.style.perspective = p + "px";
+  };
+  const place = () => P.forEach((g, k) => { const q = rel(k); g.style.transform = q ? pose(q) : ""; g.style.visibility = Math.abs(q) > 1 ? "hidden" : ""; });
+  const light = d => P.forEach((g, k) => g.classList.toggle("open", !!d && rel(k) === d)); // мышь над боком: страница светлеет, но стоит на месте
+  const rest = () => { view.classList.remove("go"); view.style.height = ""; light(hov); };
+  const sides = () => P.forEach((g, k) => { const q = rel(k); g.classList.toggle("on", !q); g.classList.toggle("l", q === -1); g.classList.toggle("r", q === 1); });
+  const shot = k => { // картинка соседней страницы
+    const g = P[k];
+    if (g.shot || navigator.connection?.saveData) return;
+    const i = g.shot = document.createElement("picture"), u = `p/${btn[k].dataset.s}${kind}`; i.className = "shot";
+    i.innerHTML = `<source type="image/avif" srcset="${u}.avif?${VER}"><img src="${u}.webp?${VER}" alt="" decoding="async" draggable="false">`;
+    if (!kind) i.lastChild.style.aspectRatio = btn[k].dataset.r;
+    i.lastChild.onerror = () => { i.remove(); g.shot = null; }; g.append(i);
+  };
   const mark = () => {
     btn.forEach((b, k) => b.setAttribute("aria-pressed", k === at));
     tri.forEach((t, k) => { const n = btn[mod(at + (k ? 1 : -1))].textContent; t.lastElementChild.textContent = n; t.setAttribute("aria-label", (k ? "Наступний стиль: " : "Попередній стиль: ") + n); });
   };
-  const load = async k => {
+  const load = async k => { // сам стиль: догружается, только когда его листают
     const d = await bring(btn[k].dataset.s), st = document.createElement("style"), box = document.createElement("div"), s = document.createElement("article");
     st.textContent = d.css; document.head.append(st);
     box.innerHTML = `<svg>${d.sym}</svg>`; all("symbol", box).forEach(e => document.getElementById(e.id) || document.querySelector(".sprite").append(e));
-    s.className = `slide pre mv ${d.c}`; s.innerHTML = d.html; view.append(s);
-    await Promise.race([Promise.all(all("img", s).map(e => { e.loading = "eager"; return e.decode().catch(() => {}); })), wait(1500)]);
-    s.classList.remove("pre", "mv"); wake(s);
+    s.className = `slide ${d.c}`; s.innerHTML = d.html; P[k].prepend(s);
+    await Promise.race([Promise.all([...all("img", s).map(e => { e.loading = "eager"; return e.decode().catch(() => {}); }), ...(d.f ? ["500", "800"].map(w => document.fonts.load(`${w} 20px ${d.f}`, "Як").catch(() => {})) : [])]), wait(1500)]);
+    wake(s);
     return S[k] = s;
   };
-  const P = [Promise.resolve(S[0])], get = k => P[k] ||= load(k).catch(e => { P[k] = null; throw e; }); // стиль со страницы или из сети, один раз
-  const wedge = (a, b, d, h, o) => { // «клин»: новый стиль раскрывается узким треугольником
-    const w = view.clientWidth, c = Math.min(Math.max(innerHeight / 2 + 35 - view.getBoundingClientRect().top, 0), h), x = d > 0 ? w : 0, cut = (tip, half) => ({ clipPath: `polygon(${x}px ${c - half}px,${x}px ${c + half}px,${tip}px ${c}px)` });
-    const K = [cut(d > 0 ? w - 40 : 40, innerHeight * .3), cut(d > 0 ? -1.2 * w : 2.2 * w, 2.1 * Math.max(c, h - c))];
-    wed.classList.add("go");
-    return [wed.animate(K, { ...o, duration: o.duration * .9 }), b.animate(K, { ...o, delay: Math.min(40, o.duration) })];
-  };
-  const flip = async (k, d, dx = 0) => {
-    busy = true; car.classList.remove("bad");
-    const t = setTimeout(() => car.classList.add("wait"), 120); let b;
-    try { b = await get(k); } catch { car.classList.add("bad"); }
-    clearTimeout(t); car.classList.remove("wait");
-    if (!b) { await back(dx); busy = false; return; }
-    const a = S[at], w = view.clientWidth, h0 = a.offsetHeight, o = { duration: calm ? 1 : LONG, easing: dx ? SOFT : EASE, fill: "both" };
-    [a, b].forEach(s => s.classList.add("mv")); b.classList.add("in");
-    const h1 = b.offsetHeight, r = view.getBoundingClientRect(), run = [view.animate([{ height: h0 + "px" }, { height: h1 + "px" }], o), a.animate([F(dx / w), F(fx === "klyn" ? 0 : -d)], o)];
-    if (fx === "klyn") run.push(...wedge(a, b, d, Math.max(h0, h1), o));
-    else { view.style.perspectiveOrigin = `50% ${innerHeight / 2 + 35 - r.top}px`; run.push(b.animate([F(d + dx / w), F(0)], o)); }
-    if (!calm) for (const [s, u] of [[a, -.5 * d], [b, d]]) all(".px", s).forEach(e => { // слои сцены догоняют с разной скоростью
-      const v = { transform: `translateX(${e.style.getPropertyValue("--k") * u * (small.matches ? .4 : 1)}px)` }, z = { transform: "none" };
-      e.animate(s === b ? [v, z] : [z, v], { duration: 1050, easing: "cubic-bezier(.16,.8,.24,1)" });
+  const L = [Promise.resolve(S[0])], get = k => L[k] ||= load(k).catch(e => { L[k] = null; throw e; }); // стиль со страницы или из сети, один раз
+  const frame = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+  const flip = async (k, d, p = 0) => { // k: какой стиль, d: куда (1 вперёд, −1 назад), p: сколько уже перетянули (0…1)
+    busy = true; car.classList.remove("bad"); sink?.cancel(); sink = null; light(0);
+    const from = at, a = P[at], b = P[k], n = mod((k - at) * d), h0 = view.offsetHeight, opt = { duration: calm ? 1 : 620 + 160 * n, easing: p ? SOFT : EASE, fill: "both" };
+    [k, mod(k + 1), mod(k - 1)].forEach(shot);
+    const quiet = all(".car.near").filter(e => e !== car); quiet.forEach(e => e.classList.add("hush")); // пока листают этот раздел, соседние замирают
+    if (small.matches) view.style.perspectiveOrigin = `50% ${innerHeight / 2 + 35 - view.getBoundingClientRect().top}px`;
+    view.style.height = h0 + "px"; view.classList.add("go");
+    const run = P.map((g, j) => { // путь каждой страницы по шагам; ушла за левый край → входит справа
+      const K = []; let q = rel(j);
+      for (let i = 0; i < n; i++) {
+        if (q === -2 * d) q += N * d;
+        const s = q ? Math.sign(q) : -d, e = q - d;
+        K.push({ offset: i / n, transform: pose(i ? q : q - d * p, s) }, { offset: (i + 1) / n, transform: pose(e, s) });
+        q = e;
+      }
+      g.style.visibility = "";
+      return g.animate(K, opt);
     });
-    at = k; mark();
-    if (small.matches && r.top < -60) car.scrollIntoView({ behavior: calm ? "auto" : "smooth" });
-    await Promise.all(run.map(e => e.finished));
-    a.classList.remove("mv", "on"); b.classList.remove("mv", "in"); b.classList.add("on"); wed.classList.remove("go");
-    [a, b, view].forEach(e => { e.style.transform = e.style.height = ""; }); run.forEach(e => e.cancel()); all(".stage", b).forEach(draw);
+    at = k; sides(); mark();
+    if (small.matches && view.getBoundingClientRect().top < -60) car.scrollIntoView({ behavior: calm ? "auto" : "smooth" });
+    const late = setTimeout(() => car.classList.add("wait"), 1500), end = Promise.all(run.map(e => e.finished));
+    try {
+      await frame(); // сначала движение (его ведёт видеокарта), потом тяжёлая работа
+      S[from].classList.add("mv"); all("video", S[from]).forEach(v => v.pause());
+      const [s] = await Promise.all([get(k), wait(opt.duration * (p ? .45 : .68))]); s.classList.add("on", "mv"); // едет лёгкая картинка, живая страница встаёт на её место, когда движение почти кончилось: иначе слабая видеокарта рисует её на ходу
+      if (!calm) all(".px", s).forEach(e => e.animate([{ transform: `translateX(${e.style.getPropertyValue("--k") * d * (small.matches ? .15 : .4)}px)` }, { transform: "none" }], { duration: 900, easing: "cubic-bezier(.16,.8,.24,1)" })); // слои сцены догоняют с разной скоростью
+      await frame(); b.classList.add("real");
+      await end;
+    } catch { // нет сети: вернуться назад
+      car.classList.add("bad"); at = from; sides(); mark(); await end;
+      run.forEach(e => e.reverse()); await Promise.all(run.map(e => e.finished)); all("video", S[at]).forEach(v => v.src && !calm && v.play().catch(() => {}));
+    }
+    clearTimeout(late); car.classList.remove("wait"); quiet.forEach(e => e.classList.remove("hush"));
+    const s = S[at], old = at === k ? from : k;
+    S.forEach(e => e?.classList.remove("mv")); place(); run.forEach(e => e.cancel()); rest();
+    if (S[old] && old !== at) { // бывшая центральная сбоку снова картинка
+      const g = P[old], hide = () => { if (at !== old) { g.classList.remove("real"); setTimeout(() => at !== old && S[old].classList.remove("on"), calm ? 0 : 280); } };
+      shot(old); g.shot ? g.shot.lastChild.decode().then(hide, hide) : hide();
+    }
+    all(".stage", s).forEach(draw);
+    const h1 = view.offsetHeight;
+    if (h1 !== h0 && !calm) sink = view.animate([{ height: h0 + "px" }, { height: h1 + "px" }], { duration: 260, easing: "ease-out" });
     busy = false;
   };
-  const step = d => busy ? null : flip(mod(at + d), d), go = k => busy || k === at ? null : flip(k, k > at ? 1 : -1);
+  const step = d => busy ? null : flip(mod(at + d), d), go = k => busy || k === at ? null : flip(k, mod(k - at) > N / 2 ? -1 : 1);
   let g = null;
-  const side = () => S[mod(at + (g.dx < 0 ? 1 : -1))];
-  const back = async dx => { // не дотянули: вернуть на место
-    const a = S[at], L = [a, ...S.filter(s => s && s !== a && s.classList.contains("mv"))], w = view.clientWidth, d = dx < 0 ? 1 : -1;
-    if (dx) await Promise.all(L.map(s => s.animate([F((s === a ? 0 : d) + dx / w), F(s === a ? 0 : d)], { duration: calm ? 1 : 260, easing: SOFT }).finished));
-    L.forEach(s => { s.classList.remove("mv", "in"); s.style.transform = ""; }); view.style.height = "";
-  };
-  view.addEventListener("dragstart", e => e.preventDefault());
-  view.addEventListener("pointerdown", e => { if (!busy && !e.button && !e.target.closest("input,a,button")) g = { x: e.clientX, y: e.clientY, id: e.pointerId, dx: 0 }; });
+  const pull = p => P.forEach((e, k) => { let q = rel(k); if (half(q)) q = p > 0 ? 2 : -2; e.style.visibility = ""; e.style.transform = pose(q - p, q - p < 0 ? -1 : 1); });
+  car.addEventListener("dragstart", e => e.preventDefault());
+  car.addEventListener("click", e => { // тянули за ссылку или кнопку: это листание, а не нажатие
+    if (moved) { moved = false; e.preventDefault(); e.stopPropagation(); return; }
+    const a = e.target.closest("[data-go]"); if (a) { e.preventDefault(); go(+a.dataset.go); }
+  }, true);
+  car.addEventListener("pointerdown", e => { moved = false; if (!busy && !e.button && !e.target.closest("input,.tabs")) g = { x: e.clientX, y: e.clientY, id: e.pointerId, dx: 0 }; });
   addEventListener("pointermove", e => {
     if (!g || e.pointerId !== g.id) return;
-    const dx = e.clientX - g.x, a = S[at], w = view.clientWidth;
+    const dx = e.clientX - g.x;
     if (!g.on) {
-      if (Math.abs(dx) < 10 || Math.abs(dx) < Math.abs(e.clientY - g.y)) return;
-      g.on = true; view.style.height = a.offsetHeight + "px"; a.classList.add("mv");
+      if (Math.abs(dx) < 12 || Math.abs(dx) < 1.5 * Math.abs(e.clientY - g.y)) return; // ведут вбок, а не вверх-вниз
+      g.on = moved = true; sink?.cancel(); view.style.height = view.offsetHeight + "px"; view.classList.add("go");
+      if (small.matches) view.style.perspectiveOrigin = `50% ${innerHeight / 2 + 35 - view.getBoundingClientRect().top}px`;
+      const k = mod(at + (dx < 0 ? 1 : -1)); shot(k); shot(mod(at + 2)); get(k).catch(() => {});
     }
-    if (!g.dx || Math.sign(dx) !== Math.sign(g.dx)) { S.forEach(s => { if (s && s !== a && s.classList.contains("mv")) { s.classList.remove("mv", "in"); s.style.transform = ""; } }); get(mod(at + (dx < 0 ? 1 : -1))).catch(() => {}); }
-    g.dx = dx || 1; Object.assign(a.style, F(dx / w));
-    const b = side();
-    if (fx !== "klyn" && b) { b.classList.add("mv", "in"); Object.assign(b.style, F((dx < 0 ? 1 : -1) + dx / w)); }
+    g.dx = dx; pull(Math.max(-1, Math.min(1, -dx / (C + G))));
   });
   const drop = async e => {
     if (!g || e.pointerId !== g.id) return;
     const { on, dx } = g; g = null;
     if (!on) return;
-    if (e.type === "pointerup" && Math.abs(dx) > 55) return flip(mod(at + (dx < 0 ? 1 : -1)), dx < 0 ? 1 : -1, dx);
-    busy = true; await back(dx); busy = false;
+    const d = dx < 0 ? 1 : -1, p = Math.min(1, Math.abs(dx) / (C + G));
+    if (e.type === "pointerup" && Math.abs(dx) > Math.min(120, Math.max(60, C * .15))) return flip(mod(at + d), d, p);
+    busy = true; const run = P.map((q, k) => { let r = rel(k); if (half(r)) r = 2 * d; const s = r ? Math.sign(r) : -d; return q.animate([{ transform: pose(r - d * p, s) }, { transform: pose(r, s) }], { duration: calm ? 1 : 260, easing: SOFT }); }); // не дотянули: вернуть на место
+    await Promise.all(run.map(q => q.finished)); place(); run.forEach(q => q.cancel()); rest(); busy = false;
   };
   addEventListener("pointerup", drop); addEventListener("pointercancel", drop);
-  let idle = 0; // тачпад: один жест = один стиль
-  view.addEventListener("wheel", e => {
-    if (Math.abs(e.deltaX) < 8 || Math.abs(e.deltaX) < 1.5 * Math.abs(e.deltaY)) return;
-    e.preventDefault(); if (!idle) step(Math.sign(e.deltaX));
-    clearTimeout(idle); idle = setTimeout(() => { idle = 0; }, 180);
-  }, { passive: false });
-  tri.forEach((t, k) => { const d = k ? 1 : -1; t.addEventListener("click", () => step(d)); t.addEventListener("pointerenter", () => get(mod(at + d)).catch(() => {})); });
+  tri.forEach((t, k) => {
+    const d = k ? 1 : -1, over = v => { hov = v ? d : 0; if (!busy) light(hov); };
+    t.addEventListener("click", () => step(d));
+    t.addEventListener("pointerenter", e => { get(mod(at + d)).catch(() => {}); shot(mod(at + 2)); if (e.pointerType === "mouse") over(true); });
+    t.addEventListener("pointerleave", () => over(false));
+  });
   btn.forEach((b, k) => { b.addEventListener("click", () => go(k)); b.addEventListener("pointerenter", () => get(k).catch(() => {})); });
-  car.addEventListener("keydown", e => { const d = { ArrowLeft: -1, ArrowRight: 1 }[e.key]; if (d && !e.target.matches("input")) { e.preventDefault(); step(d); } });
-  mark(); wake(S[0]); near.observe(car);
-  return car.box = { step, go, S, get at() { return at; }, get busy() { return busy; } };
+  car.addEventListener("keydown", e => { const d = { ArrowLeft: -1, ArrowRight: 1 }[e.key]; if (d && e.target.closest(".tabs,.tri")) { e.preventDefault(); step(d); } });
+  S[0].classList.add("on"); P[0].classList.add("real"); sides(); mark(); wake(S[0]); near.observe(car); ahead.observe(car);
+  const shots = () => { close = true; shot(mod(at + 1)); shot(mod(at - 1)); };
+  new ResizeObserver(() => {
+    size();
+    const t = small.matches ? innerWidth > 640 ? "-t" : "-m" : "";
+    if (t !== kind) { kind = t; P.forEach(e => { e.shot?.remove(); e.shot = null; }); if (close) shots(); } // повернули планшет
+    if (!busy && !g?.on) place();
+  }).observe(car);
+  return car.box = { step, go, S, shots, get at() { return at; }, get busy() { return busy; } };
 };
+const ahead = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { e.target.box.shots(); ahead.unobserve(e.target); } }), { rootMargin: "200px" }); // картинки соседей: когда раздел близко
 const cars = all(".car").map(carousel);
-all(".hero").forEach(e => near.observe(e));
-addEventListener("load", () => all("video[data-src]").forEach(v => v.closest(".slide") || films.observe(v))); // ролики первого экрана ждут, пока загрузится сама страница
+ready.then(() => all("video[data-src]").forEach(v => v.closest(".slide") || films.observe(v)));
 const f = document.querySelector("form"), test = f.querySelector(".test");
 test.hidden = !!ENDPOINT;
 const phone = s => {
